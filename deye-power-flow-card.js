@@ -1,12 +1,13 @@
 
 /**
  * DEYE Power Flow Card
- * Version 1.6.5
+ * Version 1.6.6
  */
 
 class DeyePowerFlowCard extends HTMLElement {
   setConfig(config) {
     this.config = config;
+    this._measurementCache = new Map();
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' });
     }
@@ -332,6 +333,18 @@ class DeyePowerFlowCard extends HTMLElement {
         color,
         rawPower,
         power: rawPower,
+
+        measurementIssue: rawPower == null
+          ? (
+              !entity
+                ? 'Entité introuvable'
+                : 'État : ' + entity.state +
+                  ' ; unité : ' +
+                  (entity.attributes?.unit_of_measurement ?? '—')
+            )
+          : null,
+
+        transientIssue: false,
         children: []
       });
     };
@@ -406,6 +419,16 @@ class DeyePowerFlowCard extends HTMLElement {
         parent.children.some(child => child.rawPower == null)
       ) {
         parent.power = null;
+
+        parent.measurementIssue =
+          parent.rawPower == null
+            ? parent.measurementIssue
+            : 'Sous-compteurs indisponibles : ' +
+              parent.children
+                .filter(child => child.rawPower == null)
+                .map(child => child.name)
+                .join(', ');
+
         continue;
       }
 
@@ -425,6 +448,17 @@ class DeyePowerFlowCard extends HTMLElement {
       parent.power = residual < -1
         ? null
         : Math.max(0, residual);
+
+      if (residual < -1) {
+        parent.transientIssue = true;
+
+        parent.measurementIssue =
+          'Compteur brut : ' +
+          parent.rawPower.toFixed(1) + ' W ; ' +
+          'sous-compteurs : ' +
+          childrenPower.toFixed(1) + ' W ; ' +
+          'écart : ' + residual.toFixed(1) + ' W';
+      }
     }
 
     const sortConsumers = items =>
@@ -589,8 +623,17 @@ class DeyePowerFlowCard extends HTMLElement {
       return;
     }
 
+    const detailsOpen =
+      current.localName === 'details'
+        ? current.open
+        : null;
+
     this._patchAttributes(current, next);
     this._patchChildren(current, next);
+
+    if (detailsOpen != null) {
+      current.open = detailsOpen;
+    }
   }
 
   _patchChildren(parent, nextParent) {
@@ -792,7 +835,90 @@ class DeyePowerFlowCard extends HTMLElement {
     const ac = n('solar_ac');
     const soc = n('soc');
 
-    const tolerance = 30;
+    const tolerance = Number.isFinite(
+      Number(this.config.measurement_tolerance ?? 30)
+    )
+      ? Math.max(
+          0,
+          Number(this.config.measurement_tolerance ?? 30)
+        )
+      : 30;
+
+    const tolerancePercent = Number(
+      this.config.measurement_tolerance_percent ?? 5
+    );
+
+    const toleranceFor = load => Math.max(
+      tolerance,
+      Math.max(0, load ?? 0) *
+        (
+          Number.isFinite(tolerancePercent)
+            ? Math.max(0, tolerancePercent)
+            : 5
+        ) / 100
+    );
+
+    const gracePeriod = Number.isFinite(
+      Number(this.config.measurement_grace_period ?? 15)
+    )
+      ? Math.max(
+          0,
+          Number(this.config.measurement_grace_period ?? 15)
+        ) * 1000
+      : 15000;
+
+    const measurementNow = Date.now();
+
+    this._measurementCache ??= new Map();
+
+    const stabilize = (key, value, transient) => {
+      let entry = this._measurementCache.get(key);
+
+      if (value != null && Number.isFinite(value)) {
+        this._measurementCache.set(key, {
+          value,
+          invalidSince: null
+        });
+
+        return {
+          value,
+          held: false,
+          pending: false
+        };
+      }
+
+      if (!transient) {
+        this._measurementCache.delete(key);
+
+        return {
+          value: null,
+          held: false,
+          pending: false
+        };
+      }
+
+      if (!entry) {
+        entry = {
+          value: null,
+          invalidSince: measurementNow
+        };
+
+        this._measurementCache.set(key, entry);
+      }
+
+      entry.invalidSince ??= measurementNow;
+
+      const pending =
+        measurementNow - entry.invalidSince < gracePeriod;
+
+      const held = pending && entry.value != null;
+
+      return {
+        value: held ? entry.value : null,
+        held,
+        pending
+      };
+    };
 
     // Reject significant negative consumption values.
     // Small negative values may result from rounding
@@ -823,8 +949,23 @@ class DeyePowerFlowCard extends HTMLElement {
         ? null
         : inverter + port;
 
-    const non = normalizeLoad(rawNon);
-    const essential = normalizeLoad(rawEssential);
+    const nonSample = stabilize(
+      'grid-load',
+      normalizeLoad(rawNon),
+      rawNon != null && rawNon < -tolerance
+    );
+
+    const essentialSample = stabilize(
+      'essential-load',
+      normalizeLoad(rawEssential),
+      rawEssential != null && rawEssential < -tolerance
+    );
+
+    const non = nonSample.value;
+    const essential = essentialSample.value;
+
+    const displayMeasurement = sample =>
+      (sample.held ? '~ ' : '') + w(sample.value);
 
     const total =
       non == null || essential == null
@@ -832,8 +973,16 @@ class DeyePowerFlowCard extends HTMLElement {
         : non + essential;
 
     const invalidLoad =
-      (rawNon != null && rawNon < -tolerance) ||
-      (rawEssential != null && rawEssential < -tolerance);
+      (
+        rawNon != null &&
+        rawNon < -tolerance &&
+        !nonSample.pending
+      ) ||
+      (
+        rawEssential != null &&
+        rawEssential < -tolerance &&
+        !essentialSample.pending
+      );
 
     // =========================================================
     // SUB-METERS AND CONSUMERS
@@ -882,25 +1031,86 @@ class DeyePowerFlowCard extends HTMLElement {
         ? null
         : sumConsumers(nonConsumers);
 
-    const essentialOther =
-      essential == null || essentialMeasured == null
-        ? null
-        : normalizeLoad(essential - essentialMeasured);
+    const otherSample = (
+      key,
+      rawLoad,
+      measured,
+      consumers,
+      incomplete = false
+    ) => {
+      const invalid = consumers.filter(
+        item => item.power == null
+      );
 
-    const nonOther =
-      non == null || nonMeasured == null
-        ? null
-        : normalizeLoad(non - nonMeasured);
+      const genuinelyUnavailable = invalid.some(
+        item => !item.transientIssue
+      );
+
+      if (
+        rawLoad == null ||
+        incomplete ||
+        genuinelyUnavailable
+      ) {
+        return stabilize(key, null, false);
+      }
+
+      if (
+        rawLoad < -tolerance ||
+        invalid.length ||
+        measured == null
+      ) {
+        return stabilize(key, null, true);
+      }
+
+      const residual =
+        Math.max(0, rawLoad) - measured;
+
+      return stabilize(
+        key,
+        residual < -toleranceFor(rawLoad)
+          ? null
+          : Math.max(0, residual),
+        residual < -toleranceFor(rawLoad)
+      );
+    };
+
+    const essentialOtherSample = otherSample(
+      'essential-other',
+      rawEssential,
+      essentialMeasured,
+      essentialConsumers
+    );
+
+    const nonOtherSample = otherSample(
+      'grid-other',
+      rawNon,
+      nonMeasured,
+      nonConsumers,
+      consumerData.discoveryPending ||
+      (
+        consumerData.autoNon &&
+        consumerData.missingPowerCount > 0
+      )
+    );
+
+    const essentialOther = essentialOtherSample.value;
+    const nonOther = nonOtherSample.value;
 
     const essentialMismatch =
-      essential != null &&
+      rawEssential != null &&
+      rawEssential >= -tolerance &&
       essentialMeasured != null &&
-      essentialMeasured > essential + tolerance;
+      essentialMeasured >
+        Math.max(0, rawEssential) + toleranceFor(rawEssential) &&
+      !essentialOtherSample.pending;
 
     const nonMismatch =
-      non != null &&
+      rawNon != null &&
+      rawNon >= -tolerance &&
       nonMeasured != null &&
-      nonMeasured > non + tolerance;
+      nonMeasured >
+        Math.max(0, rawNon) + toleranceFor(rawNon) &&
+      !nonOtherSample.pending;
 
     // =========================================================
     // CONSISTENCY CHECKS
@@ -1427,7 +1637,7 @@ class DeyePowerFlowCard extends HTMLElement {
           txt(680, 447, 'Maison secourue', 'label', C.load) +
           txt(
             680, 476,
-            w(essential) + (essentialMismatch ? ' *' : ''),
+            displayMeasurement(essentialSample) + (essentialMismatch ? ' *' : ''),
             'power', C.load
           ) +
           txt(
@@ -1448,7 +1658,7 @@ class DeyePowerFlowCard extends HTMLElement {
           txt(680, 596, 'Non identifiés', 'tiny') +
           txt(
             680, 618,
-            w(essentialOther),
+            displayMeasurement(essentialOtherSample),
             'medium', C.load
           )
         )}
@@ -1465,7 +1675,7 @@ class DeyePowerFlowCard extends HTMLElement {
           ) +
           txt(
             120, 476,
-            w(non) + (nonMismatch ? ' *' : ''),
+            displayMeasurement(nonSample) + (nonMismatch ? ' *' : ''),
             'power', C.grid
           ) +
           txt(
@@ -1486,7 +1696,7 @@ class DeyePowerFlowCard extends HTMLElement {
           txt(120, 596, 'Non identifiés', 'tiny') +
           txt(
             120, 618,
-            w(nonOther),
+            displayMeasurement(nonOtherSample),
             'medium', C.grid
           )
         )}
@@ -1684,9 +1894,56 @@ class DeyePowerFlowCard extends HTMLElement {
       0
     );
 
-    const unavailableCount = dialogConsumers.filter(
-      item => item.power == null
-    ).length;
+    const unavailableConsumers = dialogConsumers.filter(
+      item => item.power == null &&
+        !item.transientIssue
+    );
+
+    const inconsistentConsumers = dialogConsumers.filter(
+      item => item.power == null &&
+        item.transientIssue
+    );
+
+    const unavailableCount =
+      unavailableConsumers.length;
+
+    const consumerDiagnostic = item =>
+      item.name + ' (' + item.entity + ') : ' +
+      (item.measurementIssue ?? 'Mesure invalide');
+
+    const diagnosticWarning = (message, items) => `
+      <details class="consumer-warning consumer-diagnostic">
+        <summary title="${esc(
+          items.map(consumerDiagnostic).join('\n')
+        )}">
+          ${esc(message)} &#9432;
+        </summary>
+
+        <div class="consumer-diagnostic-list">
+          ${items.map(item => `
+            <button
+              type="button"
+              data-consumer-entity="${esc(item.entity)}"
+              class="consumer-diagnostic-item"
+            >
+              <strong>${esc(item.name)}</strong>
+              <span>${esc(item.entity)}</span>
+              <span>${esc(item.measurementIssue)}</span>
+            </button>
+          `).join('')}
+        </div>
+      </details>
+    `;
+
+    const dialogOtherSample =
+      activeGroup === 'essential'
+        ? essentialOtherSample
+        : nonOtherSample;
+
+    const dialogLoadSample =
+      activeGroup === 'essential'
+        ? essentialSample
+        : nonSample;
 
     const coverage =
       dialogTotal != null &&
@@ -1838,12 +2095,31 @@ class DeyePowerFlowCard extends HTMLElement {
             </div>
           `).join('')}
 
-          ${unavailableCount ? `
-            <div class="consumer-warning">
-              ${unavailableCount} capteur(s) indisponible(s).
-              Le total identifié est incomplet.
-            </div>
-          ` : ''}
+          ${unavailableCount
+            ? diagnosticWarning(
+                unavailableCount +
+                ' capteur(s) indisponible(s). ' +
+                'Le total identifié est incomplet.',
+                unavailableConsumers
+              )
+            : ''}
+
+          ${inconsistentConsumers.length
+            ? diagnosticWarning(
+                inconsistentConsumers.length +
+                ' compteur(s) avec mesures incohérentes.',
+                inconsistentConsumers
+              )
+            : ''}
+
+          ${dialogOtherSample.held || dialogLoadSample.held
+            ? `
+              <div class="consumer-warning">
+                Synchronisation des mesures en cours.
+                Dernière valeur cohérente conservée.
+              </div>
+            `
+            : ''}
 
           ${coverage != null && coverage > 100 ? `
             <div class="consumer-warning">
@@ -2262,6 +2538,38 @@ class DeyePowerFlowCard extends HTMLElement {
           font-size: 12px;
         }
 
+        .consumer-diagnostic summary {
+          cursor: pointer;
+        }
+
+        .consumer-diagnostic-list {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+          margin-top: 8px;
+        }
+
+        .consumer-diagnostic-item {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 4px;
+          padding: 8px;
+          border: 1px solid var(--divider-color);
+          border-radius: 6px;
+          background: var(--secondary-background-color);
+          color: var(--primary-text-color);
+          font: inherit;
+          text-align: left;
+          overflow-wrap: anywhere;
+          cursor: pointer;
+        }
+
+        .consumer-diagnostic-item span {
+          font-size: 11px;
+          color: var(--secondary-text-color);
+        }
+
         .consumer-empty {
           padding: 24px;
           text-align: center;
@@ -2431,7 +2739,7 @@ if (!window.customCards.some(
 }
 
 console.info(
-  '%c DEYE POWER FLOW CARD %c v1.6.5 ',
+  '%c DEYE POWER FLOW CARD %c v1.6.6 ',
   'color: white; background: #3298e8; font-weight: bold;',
   'color: white; background: #555;'
 );

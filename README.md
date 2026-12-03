@@ -83,7 +83,7 @@ Alternatively:
 3. Open Home Assistant dashboard resources.
 4. Add a JavaScript module resource:
 
-   `/local/deye-power-flow-card.js?v=1.6.5`
+   `/local/deye-power-flow-card.js?v=1.6.6`
 
 5. Add a manual card to your dashboard.
 6. Use the provided `deye-power-flow-card.yaml` as a
@@ -610,6 +610,48 @@ Compatibility with other inverter models, electrical
 topologies and three-phase installations has not been
 fully validated.
 
+## Measurement stability
+
+Independent power sensors may update at different times,
+causing temporary inconsistencies in calculated consumption.
+
+The card provides three optional configuration parameters:
+
+```yaml
+measurement_tolerance: 30
+measurement_tolerance_percent: 5
+measurement_grace_period: 15
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `measurement_tolerance` | 30 | Absolute tolerance in watts |
+| `measurement_tolerance_percent` | 5 | Relative tolerance in percent |
+| `measurement_grace_period` | 15 | Grace period in seconds |
+
+For unidentified consumption, the effective tolerance is
+the maximum of the absolute and relative tolerances.
+
+Small negative residuals within this tolerance are
+displayed as zero.
+
+During larger temporary inconsistencies, the last valid
+measurement is retained for the configured grace period.
+
+Temporarily retained values are prefixed with `~`.
+
+Persistent inconsistencies exceeding the tolerance are
+reported as warnings.
+
+Unavailable sensors are not covered by the grace period.
+
+Diagnostic warnings provide additional information about
+affected consumers, including their entity IDs and
+measurement issues.
+
+These settings affect visualization only and do not
+modify the underlying Home Assistant sensor values.
+
 ## Troubleshooting
 
 ### No automatically discovered consumers
@@ -661,12 +703,24 @@ Reload the Home Assistant frontend.
 For manual installations, update the resource version:
 
 ```text
-/local/deye-power-flow-card.js?v=1.6.5
+/local/deye-power-flow-card.js?v=1.6.6
 ```
 
 A hard browser refresh may also be necessary.
 
 ## Changelog
+
+### v1.6.6
+
+- Improved measurement stability for GRID and LOAD.
+- Configurable absolute and relative measurement tolerances.
+- Configurable grace period for transient inconsistencies.
+- Last valid measurement temporarily retained with a ~ prefix.
+- Detailed diagnostics for unavailable consumers.
+- Detection of inconsistent nested meter measurements.
+- Diagnostic tooltips and expandable details on mobile.
+- Immediate invalidation when a sensor becomes unavailable.
+
 
 ### v1.6.5
 
