@@ -2,6 +2,10 @@
 
 Carte Lovelace personnalisée pour Home Assistant, représentant les flux d'un onduleur hybride DEYE : réseau, charges GRID et LOAD, batterie, production AC sur GEN et MPPT DC.
 
+## Installation via HACS
+
+[![Open your Home Assistant instance and add this repository to HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=florianroulet&repository=deye-power-flow-card-repo&category=plugin)
+
 ## Installation manuelle
 
 1. Copier `deye-power-flow-card.js` dans `/config/www/`.
