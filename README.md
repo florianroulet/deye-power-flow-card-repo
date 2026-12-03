@@ -83,7 +83,7 @@ Alternatively:
 3. Open Home Assistant dashboard resources.
 4. Add a JavaScript module resource:
 
-   `/local/deye-power-flow-card.js?v=1.6.0`
+   `/local/deye-power-flow-card.js?v=1.6.2`
 
 5. Add a manual card to your dashboard.
 6. Use the provided `deye-power-flow-card.yaml` as a
@@ -661,12 +661,19 @@ Reload the Home Assistant frontend.
 For manual installations, update the resource version:
 
 ```text
-/local/deye-power-flow-card.js?v=1.6.0
+/local/deye-power-flow-card.js?v=1.6.2
 ```
 
 A hard browser refresh may also be necessary.
 
 ## Changelog
+
+### v1.6.2
+
+- Sort consumption coverage segments by descending power.
+- Keep unidentified consumption at the right end of the bar.
+- Preserve native consumer colors and incremental DOM rendering.
+
 
 ### v1.6.0
 

@@ -1,7 +1,7 @@
 
 /**
  * DEYE Power Flow Card
- * Version 1.6.0
+ * Version 1.6.2
  */
 
 class DeyePowerFlowCard extends HTMLElement {
@@ -1693,10 +1693,12 @@ class DeyePowerFlowCard extends HTMLElement {
       );
     }
 
-    // Keep segment order stable regardless of live power sorting.
+    // Sort coverage segments by descending instantaneous power.
+    // Keep native color order as a deterministic tie-breaker.
     const coverageConsumers = [...dialogConsumers]
       .filter(item => item.power != null && item.power > 0)
       .sort((a, b) =>
+        b.power - a.power ||
         a.colorIndex - b.colorIndex ||
         a.entity.localeCompare(b.entity)
       );
@@ -2347,7 +2349,7 @@ if (!window.customCards.some(
 }
 
 console.info(
-  '%c DEYE POWER FLOW CARD %c v1.6.0 ',
+  '%c DEYE POWER FLOW CARD %c v1.6.2 ',
   'color: white; background: #3298e8; font-weight: bold;',
   'color: white; background: #555;'
 );
