@@ -83,7 +83,7 @@ Alternatively:
 3. Open Home Assistant dashboard resources.
 4. Add a JavaScript module resource:
 
-   `/local/deye-power-flow-card.js?v=1.6.2`
+   `/local/deye-power-flow-card.js?v=1.6.3`
 
 5. Add a manual card to your dashboard.
 6. Use the provided `deye-power-flow-card.yaml` as a
@@ -661,12 +661,19 @@ Reload the Home Assistant frontend.
 For manual installations, update the resource version:
 
 ```text
-/local/deye-power-flow-card.js?v=1.6.2
+/local/deye-power-flow-card.js?v=1.6.3
 ```
 
 A hard browser refresh may also be necessary.
 
 ## Changelog
+
+### v1.6.3
+
+- Redesigned electricity pylon icon.
+- Reduced house icon size for improved spacing.
+- Improved visual balance of household panels.
+
 
 ### v1.6.2
 

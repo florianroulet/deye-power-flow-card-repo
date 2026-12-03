@@ -1,7 +1,7 @@
 
 /**
  * DEYE Power Flow Card
- * Version 1.6.2
+ * Version 1.6.3
  */
 
 class DeyePowerFlowCard extends HTMLElement {
@@ -1114,12 +1114,14 @@ class DeyePowerFlowCard extends HTMLElement {
     `;
 
     const icon = (name, x, y, color) => {
+      // Give house icons more breathing room.
+      const scale = name === 'house' ? 0.78 : 1;
       const paths = {
         solar:
           'M-24 -16 H24 L30 12 H-30 Z M-27 -2 H27 M-8 -16 L-10 12 M8 -16 L10 12 M0 12 V23 M-15 23 H15',
 
         grid:
-          'M-10 -29 H10 L16 -19 H-16 Z M-17 -12 H17 L25 -2 H-25 Z M-9 -19 L-13 -2 L-23 29 H-15 L0 9 L15 29 H23 L13 -2 L9 -19 Z M-13 -2 L13 -2 M-10 4 L10 17 M10 4 L-10 17',
+          'M-18 25 L-7 -16 L0 -27 L7 -16 L18 25 M-7 -16 H7 M-24 -11 H24 L7 -20 H-7 Z M-29 3 H29 L10 -7 H-10 Z M-24 -11 V-5 M24 -11 V-5 M-29 3 V9 M29 3 V9 M-10 -3 L12 12 L-18 25 M10 -3 L-12 12 L18 25 M-12 12 H12 M-23 25 H23',
 
         house:
           'M-27 -3 L0 -25 L27 -3 M-20 -9 V24 H20 V-9 M-7 24 V7 H7 V24',
@@ -1130,14 +1132,17 @@ class DeyePowerFlowCard extends HTMLElement {
 
       return `
         <g
-          transform="translate(${x} ${y})"
+          transform="translate(${x} ${y}) scale(${scale})"
           stroke="${color}"
           stroke-width="2.5"
           stroke-linejoin="round"
           stroke-linecap="round"
           fill="none"
         >
-          <path d="${paths[name]}"/>
+          <path
+            d="${paths[name]}"
+            vector-effect="non-scaling-stroke"
+          />
         </g>
       `;
     };
@@ -2349,7 +2354,7 @@ if (!window.customCards.some(
 }
 
 console.info(
-  '%c DEYE POWER FLOW CARD %c v1.6.2 ',
+  '%c DEYE POWER FLOW CARD %c v1.6.3 ',
   'color: white; background: #3298e8; font-weight: bold;',
   'color: white; background: #555;'
 );
