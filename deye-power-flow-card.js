@@ -1,7 +1,7 @@
 
 /**
  * DEYE Power Flow Card
- * Version 1.4.0
+ * Version 1.4.1
  */
 
 class DeyePowerFlowCard extends HTMLElement {
@@ -14,8 +14,56 @@ class DeyePowerFlowCard extends HTMLElement {
   }
 
   set hass(hass) {
+    // Always retain the latest Home Assistant state.
     this._hass = hass;
+
+    const configuredInterval = Number(
+      this.config?.refresh_interval ?? 5
+    );
+
+    const interval = Number.isFinite(configuredInterval)
+      ? Math.max(0, configuredInterval) * 1000
+      : 5000;
+
+    if (!this.isConnected || !this.config) {
+      return;
+    }
+
+    const now = Date.now();
+    const elapsed = now - (this._lastRefresh ?? 0);
+
+    if (interval === 0 || elapsed >= interval) {
+      clearTimeout(this._refreshTimer);
+      this._refreshTimer = null;
+      this._lastRefresh = now;
+      this.render();
+      return;
+    }
+
+    // Schedule at most one pending refresh.
+    if (this._refreshTimer == null) {
+      this._refreshTimer = setTimeout(() => {
+        this._refreshTimer = null;
+
+        if (!this.isConnected) {
+          return;
+        }
+
+        this._lastRefresh = Date.now();
+        this.render();
+      }, interval - elapsed);
+    }
+  }
+
+  connectedCallback() {
+    this._lastRefresh = Date.now();
     this.render();
+  }
+
+  disconnectedCallback() {
+    clearTimeout(this._refreshTimer);
+    this._refreshTimer = null;
+    this._lastRefresh = 0;
   }
 
   getCardSize() {
@@ -1641,7 +1689,7 @@ if (!window.customCards.some(
 }
 
 console.info(
-  '%c DEYE POWER FLOW CARD %c v1.4.0 ',
+  '%c DEYE POWER FLOW CARD %c v1.4.1 ',
   'color: white; background: #3298e8; font-weight: bold;',
   'color: white; background: #555;'
 );
