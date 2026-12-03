@@ -1,7 +1,7 @@
 
 /**
  * DEYE Power Flow Card
- * Version 1.3.0
+ * Version 1.3.1
  */
 
 class DeyePowerFlowCard extends HTMLElement {
@@ -445,7 +445,7 @@ class DeyePowerFlowCard extends HTMLElement {
     const solarX = 400;
 
     const solarPanel = panel(
-      solarX - 105, 12, 210, 135,
+      solarX - 130, 12, 260, 135,
       C.solar, 'solar_ac',
 
       icon('solar', solarX, 43, C.solar) +
@@ -488,7 +488,7 @@ class DeyePowerFlowCard extends HTMLElement {
 
     const batteryGraphic = `
       <rect
-        x="365" y="429"
+        x="365" y="397"
         width="70" height="30"
         rx="4"
         fill="none"
@@ -496,12 +496,12 @@ class DeyePowerFlowCard extends HTMLElement {
         stroke-width="2"
       />
       <rect
-        x="435" y="438"
+        x="435" y="406"
         width="5" height="12"
         fill="${C.battery}"
       />
       <rect
-        x="369" y="433"
+        x="369" y="401"
         width="${62 * batteryFill / 100}"
         height="22"
         rx="2"
@@ -515,7 +515,7 @@ class DeyePowerFlowCard extends HTMLElement {
 
     const svg = `
       <svg
-        viewBox="0 0 800 665"
+        viewBox="0 0 800 700"
         xmlns="http://www.w3.org/2000/svg"
         aria-label="Flux énergétiques DEYE"
       >
@@ -536,17 +536,17 @@ class DeyePowerFlowCard extends HTMLElement {
         )}
 
         ${flow(
-          'M120 275 V360',
+          'M120 275 V380',
           non, C.grid
         )}
 
         ${flow(
-          'M490 275 H680 V310',
+          'M490 275 H680 V380',
           essential, C.load
         )}
 
         ${flow(
-          'M400 350 V415',
+          'M400 350 V380',
           bat, C.battery, bat > 0
         )}
 
@@ -647,93 +647,95 @@ class DeyePowerFlowCard extends HTMLElement {
         )}
 
         ${panel(
-          570, 310, 220, 145, C.load, 'load',
+          570, 380, 220, 125, C.load, 'load',
 
-          icon('house', 680, 345, C.load) +
-          txt(680, 386, 'Maison secourue', 'label', C.load) +
+          icon('house', 680, 407, C.load) +
+          txt(680, 447, 'Maison secourue', 'label', C.load) +
           txt(
-            680, 414,
+            680, 476,
             w(essential) + (essentialMismatch ? ' *' : ''),
             'power', C.load
           ) +
           txt(
-            680, 439,
+            680, 495,
             'Port LOAD · calculé',
             'small'
           )
         )}
 
         ${small(
-          570, 465, 'pc', 'PC Bureau', C.load
+          570, 515, 'pc', 'PC Bureau', C.load
         )}
 
         ${small(
-          686, 465, 'clim', 'Climatisation', C.load
+          686, 515, 'clim', 'Climatisation', C.load
         )}
 
         ${panel(
-          570, 528, 220, 46, C.load, null,
+          570, 578, 220, 52, C.load, null,
 
-          txt(680, 545, 'Autres consommateurs', 'tiny') +
+          txt(680, 596, 'Autres consommateurs', 'tiny') +
           txt(
-            680, 565,
+            680, 618,
             w(essentialOther),
             'medium', C.load
           )
         )}
 
         ${panel(
-          10, 360, 220, 95, C.grid, 'grid_port',
+          10, 380, 220, 125, C.grid, 'grid_port',
+
+          icon('house', 120, 407, C.grid) +
 
           txt(
-            120, 385,
+            120, 447,
             'Maison non secourue',
             'label', C.grid
           ) +
           txt(
-            120, 415,
+            120, 476,
             w(non) + (nonMismatch ? ' *' : ''),
             'power', C.grid
           ) +
           txt(
-            120, 439,
+            120, 495,
             'Shelly − port GRID',
             'small'
           )
         )}
 
         ${small(
-          10, 465, 'tesla', 'Tesla', C.grid
+          10, 515, 'tesla', 'Tesla', C.grid
         )}
 
         ${small(
-          126, 465, 'it', 'NAS / IT', C.grid
+          126, 515, 'it', 'NAS / IT', C.grid
         )}
 
         ${panel(
-          10, 528, 220, 46, C.grid, null,
+          10, 578, 220, 52, C.grid, null,
 
-          txt(120, 545, 'Autres consommateurs', 'tiny') +
+          txt(120, 596, 'Autres consommateurs', 'tiny') +
           txt(
-            120, 565,
+            120, 618,
             w(nonOther),
             'medium', C.grid
           )
         )}
 
         ${panel(
-          270, 415, 260, 205, C.battery, 'soc',
+          270, 380, 260, 250, C.battery, 'soc',
 
           batteryGraphic +
 
           txt(
-            400, 484,
+            400, 454,
             fmt(soc) + ' % | ' + fmt(min) + ' %',
             'power', C.battery
           ) +
 
           txt(
-            400, 505,
+            400, 478,
             (
               bat == null
                 ? 'Indisponible'
@@ -747,33 +749,33 @@ class DeyePowerFlowCard extends HTMLElement {
           ) +
 
           txt(
-            400, 524,
+            400, 500,
             fmt(n('battery_voltage'), 1) + ' V · ' +
             fmt(n('battery_temp'), 1) + ' °C',
             'small'
           ) +
 
           txt(
-            400, 542,
+            400, 522,
             fmt(remaining, 2) +
             ' kWh jusqu’à ' + fmt(min) + ' %',
             'small'
           ) +
 
           txt(
-            400, 565,
+            400, 553,
             batteryDuration,
             'medium', C.battery
           ) +
 
           txt(
-            400, 583,
+            400, 575,
             batteryEta,
             'small', C.battery
           ) +
 
           txt(
-            400, 606,
+            400, 613,
             '↓ ' + kwh('battery_charge') +
             ' · ↑ ' + kwh('battery_discharge'),
             'tiny'
@@ -781,19 +783,19 @@ class DeyePowerFlowCard extends HTMLElement {
         )}
 
         ${txt(
-          120, 592,
+          120, 650,
           'Compteurs EDF : DEYE',
           'tiny'
         )}
 
         ${txt(
-          680, 592,
+          680, 650,
           'Total jour DEYE : ' + kwh('load_day'),
           'tiny'
         )}
 
         ${txt(
-          400, 650,
+          400, 684,
           'Consommation totale : ' + w(total),
           'power'
         )}
@@ -1037,7 +1039,7 @@ if (!window.customCards.some(
 }
 
 console.info(
-  '%c DEYE POWER FLOW CARD %c v1.3.0 ',
+  '%c DEYE POWER FLOW CARD %c v1.3.1 ',
   'color: white; background: #3298e8; font-weight: bold;',
   'color: white; background: #555;'
 );
