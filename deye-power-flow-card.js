@@ -1,7 +1,7 @@
 
 /**
  * DEYE Power Flow Card
- * Version 1.6.4
+ * Version 1.6.5
  */
 
 class DeyePowerFlowCard extends HTMLElement {
@@ -856,11 +856,19 @@ class DeyePowerFlowCard extends HTMLElement {
       );
     };
 
-    const pc = n('pc');
+    // Select the two largest active consumers per group.
+    const topConsumers = consumers => [...consumers]
+      .filter(item =>
+        Number.isFinite(item.power) && item.power > 1
+      )
+      .sort((a, b) =>
+        b.power - a.power ||
+        a.entity.localeCompare(b.entity)
+      )
+      .slice(0, 2);
 
-    const clim = n('clim');
-    const tesla = n('tesla');
-    const it = n('it');
+    const topEssential = topConsumers(essentialConsumers);
+    const topNonEssential = topConsumers(nonConsumers);
 
     const essentialMeasured =
       sumConsumers(essentialConsumers);
@@ -1156,12 +1164,56 @@ class DeyePowerFlowCard extends HTMLElement {
       `;
     };
 
-    const small = (x, y, key, label, color) =>
-      panel(
-        x, y, 104, 53, color, key,
-        txt(x + 52, y + 18, label, 'small') +
-        txt(x + 52, y + 40, w(n(key)), 'medium', color)
-      );
+    const small = (x, y, item) => {
+      if (!item) return '';
+
+      return `
+        <g
+          data-entity="${esc(item.entity)}"
+          tabindex="0"
+          role="button"
+          aria-label="${esc(item.name)}"
+        >
+          <title>${esc(item.name)} : ${esc(w(item.power))}</title>
+
+          <rect
+            class="panel"
+            x="${x}"
+            y="${y}"
+            width="104"
+            height="53"
+            rx="12"
+            stroke="${esc(item.color)}"
+          />
+
+          <foreignObject
+            x="${x + 5}"
+            y="${y + 4}"
+            width="94"
+            height="23"
+          >
+            <div
+              xmlns="http://www.w3.org/1999/xhtml"
+              class="top-consumer-label"
+            >
+              <ha-icon
+                icon="${esc(item.icon)}"
+                style="color:${esc(item.color)}"
+              ></ha-icon>
+              <span>${esc(item.name)}</span>
+            </div>
+          </foreignObject>
+
+          ${txt(
+            x + 52,
+            y + 43,
+            w(item.power),
+            'medium',
+            item.color
+          )}
+        </g>
+      `;
+    };
 
     // =========================================================
     // SOLAR PANELS
@@ -1386,13 +1438,9 @@ class DeyePowerFlowCard extends HTMLElement {
           'essential'
         )}
 
-        ${small(
-          570, 515, 'pc', 'PC Bureau', C.load
-        )}
+        ${small(570, 515, topEssential[0])}
 
-        ${small(
-          686, 515, 'clim', 'Climatisation', C.load
-        )}
+        ${small(686, 515, topEssential[1])}
 
         ${panel(
           570, 578, 220, 52, C.load, null,
@@ -1428,13 +1476,9 @@ class DeyePowerFlowCard extends HTMLElement {
           'non_essential'
         )}
 
-        ${small(
-          10, 515, 'tesla', 'Tesla', C.grid
-        )}
+        ${small(10, 515, topNonEssential[0])}
 
-        ${small(
-          126, 515, 'it', 'NAS / IT', C.grid
-        )}
+        ${small(126, 515, topNonEssential[1])}
 
         ${panel(
           10, 578, 220, 52, C.grid, null,
@@ -1930,6 +1974,33 @@ class DeyePowerFlowCard extends HTMLElement {
           font-size: 10px;
         }
 
+        .top-consumer-label {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 4px;
+          width: 100%;
+          height: 100%;
+          font-size: 11px;
+          color: var(--primary-text-color);
+          overflow: hidden;
+          box-sizing: border-box;
+        }
+
+        .top-consumer-label ha-icon {
+          --mdc-icon-size: 15px;
+          width: 15px;
+          height: 15px;
+          flex: 0 0 15px;
+        }
+
+        .top-consumer-label span {
+          min-width: 0;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+
         .flow {
           animation: move linear infinite;
         }
@@ -2360,7 +2431,7 @@ if (!window.customCards.some(
 }
 
 console.info(
-  '%c DEYE POWER FLOW CARD %c v1.6.4 ',
+  '%c DEYE POWER FLOW CARD %c v1.6.5 ',
   'color: white; background: #3298e8; font-weight: bold;',
   'color: white; background: #555;'
 );

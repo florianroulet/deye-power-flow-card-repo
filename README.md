@@ -83,7 +83,7 @@ Alternatively:
 3. Open Home Assistant dashboard resources.
 4. Add a JavaScript module resource:
 
-   `/local/deye-power-flow-card.js?v=1.6.4`
+   `/local/deye-power-flow-card.js?v=1.6.5`
 
 5. Add a manual card to your dashboard.
 6. Use the provided `deye-power-flow-card.yaml` as a
@@ -661,12 +661,22 @@ Reload the Home Assistant frontend.
 For manual installations, update the resource version:
 
 ```text
-/local/deye-power-flow-card.js?v=1.6.4
+/local/deye-power-flow-card.js?v=1.6.5
 ```
 
 A hard browser refresh may also be necessary.
 
 ## Changelog
+
+### v1.6.5
+
+- Dynamic top two consumers below each household panel.
+- Real-time ranking by instantaneous power.
+- Native consumer icons, names and colors.
+- Direct access to consumer entity details.
+- Inactive consumers automatically hidden.
+- Nested meter calculations preserved.
+
 
 ### v1.6.4
 
