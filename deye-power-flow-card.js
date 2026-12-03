@@ -1,7 +1,7 @@
 
 /**
  * DEYE Power Flow Card
- * Version 1.4.1
+ * Version 1.5.0
  */
 
 class DeyePowerFlowCard extends HTMLElement {
@@ -68,6 +68,256 @@ class DeyePowerFlowCard extends HTMLElement {
 
   getCardSize() {
     return 7;
+  }
+
+
+  // ==========================================================
+  // INCREMENTAL DOM RENDERING
+  // ==========================================================
+
+  _nodeKey(node) {
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return null;
+    }
+
+    const tag = node.localName;
+
+    // Stable identity for interactive elements.
+    for (const attr of [
+      'id',
+      'data-consumers',
+      'data-consumer-entity',
+      'data-entity'
+    ]) {
+      if (node.hasAttribute(attr)) {
+        return `${tag}:${attr}:${node.getAttribute(attr)}`;
+      }
+    }
+
+    // Stable identity for SVG text and geometry.
+    if (node.namespaceURI === 'http://www.w3.org/2000/svg') {
+      switch (tag) {
+        case 'text':
+        case 'rect':
+          return `${tag}:${node.getAttribute('x')}:${node.getAttribute('y')}`;
+
+        case 'path':
+          return `path:${node.getAttribute('d')}:${
+            node.classList.contains('flow') ? 'animated' : 'static'
+          }`;
+
+        case 'circle':
+          return `circle:${node.getAttribute('cx')}:${node.getAttribute('cy')}`;
+
+        case 'g': {
+          const transform = node.getAttribute('transform');
+
+          if (transform) {
+            return `g:${transform}`;
+          }
+
+          const rect = node.firstElementChild;
+
+          if (rect?.localName === 'rect') {
+            return `panel:${rect.getAttribute('x')}:${rect.getAttribute('y')}`;
+          }
+
+          break;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  _compatibleNodes(current, next) {
+    if (current.nodeType !== next.nodeType) {
+      return false;
+    }
+
+    if (current.nodeType === Node.ELEMENT_NODE) {
+      return (
+        current.localName === next.localName &&
+        current.namespaceURI === next.namespaceURI
+      );
+    }
+
+    return true;
+  }
+
+  _patchAttributes(current, next) {
+    // Remove obsolete attributes.
+    for (const attr of Array.from(current.attributes)) {
+      if (!next.hasAttributeNS(
+        attr.namespaceURI,
+        attr.localName
+      )) {
+        current.removeAttributeNS(
+          attr.namespaceURI,
+          attr.localName
+        );
+      }
+    }
+
+    // Only update attributes whose values have changed.
+    for (const attr of Array.from(next.attributes)) {
+      if (
+        current.getAttributeNS(
+          attr.namespaceURI,
+          attr.localName
+        ) !== attr.value
+      ) {
+        current.setAttributeNS(
+          attr.namespaceURI,
+          attr.name,
+          attr.value
+        );
+      }
+    }
+
+    // Checkbox state is a DOM property as well as an attribute.
+    if (
+      current.localName === 'input' &&
+      current.type === 'checkbox' &&
+      current.checked !== next.checked
+    ) {
+      current.checked = next.checked;
+    }
+  }
+
+  _patchNode(current, next) {
+    if (current.nodeType === Node.TEXT_NODE ||
+        current.nodeType === Node.COMMENT_NODE) {
+
+      if (current.nodeValue !== next.nodeValue) {
+        current.nodeValue = next.nodeValue;
+      }
+
+      return;
+    }
+
+    if (current.nodeType !== Node.ELEMENT_NODE) {
+      return;
+    }
+
+    this._patchAttributes(current, next);
+    this._patchChildren(current, next);
+  }
+
+  _patchChildren(parent, nextParent) {
+    const existing = Array.from(parent.childNodes);
+    const desired = Array.from(nextParent.childNodes);
+
+    const used = new Set();
+    const keyed = new Map();
+
+    // Index existing keyed nodes.
+    for (const node of existing) {
+      const key = this._nodeKey(node);
+
+      if (key !== null) {
+        if (!keyed.has(key)) {
+          keyed.set(key, []);
+        }
+
+        keyed.get(key).push(node);
+      }
+    }
+
+    let cursor = parent.firstChild;
+
+    for (const next of desired) {
+      const key = this._nodeKey(next);
+
+      let current = null;
+
+      if (key !== null) {
+        // Preserve identity even if the element changes position.
+        current = (keyed.get(key) || []).find(node =>
+          !used.has(node) &&
+          this._compatibleNodes(node, next)
+        );
+      } else {
+        // Reuse compatible unkeyed elements.
+        if (
+          cursor &&
+          !used.has(cursor) &&
+          this._nodeKey(cursor) === null &&
+          this._compatibleNodes(cursor, next)
+        ) {
+          current = cursor;
+        } else {
+          current = existing.find(node =>
+            !used.has(node) &&
+            this._nodeKey(node) === null &&
+            this._compatibleNodes(node, next)
+          );
+        }
+      }
+
+      if (current) {
+        used.add(current);
+
+        // Update the existing node, without replacing it.
+        this._patchNode(current, next);
+
+        // Move only when necessary, for example when sorting
+        // consumers by instantaneous power.
+        if (current !== cursor) {
+          parent.insertBefore(current, cursor);
+        }
+      } else {
+        current = next.cloneNode(true);
+        parent.insertBefore(current, cursor);
+      }
+
+      cursor = current.nextSibling;
+    }
+
+    // Remove only elements that are no longer required.
+    for (const node of existing) {
+      if (!used.has(node) && node.parentNode === parent) {
+        node.remove();
+      }
+    }
+  }
+
+  _patchDOM(html) {
+    // Parse the next representation outside the visible DOM.
+    if (!this._renderTemplate) {
+      this._renderTemplate = document.createElement('template');
+    }
+
+    this._renderTemplate.innerHTML = html;
+
+    const root = this.shadowRoot;
+
+    // First render: build the card once.
+    if (!root.hasChildNodes()) {
+      root.appendChild(
+        this._renderTemplate.content.cloneNode(true)
+      );
+
+      return;
+    }
+
+    // Remember focus in case a consumer row changes position.
+    const focused = root.activeElement;
+
+    // Subsequent renders: patch only changed nodes.
+    this._patchChildren(
+      root,
+      this._renderTemplate.content
+    );
+
+    // Moving a focused element can cause focus loss.
+    if (
+      focused &&
+      focused.isConnected &&
+      root.activeElement !== focused
+    ) {
+      focused.focus({ preventScroll: true });
+    }
   }
 
   render() {
@@ -1218,7 +1468,7 @@ class DeyePowerFlowCard extends HTMLElement {
       </div>
     ` : '';
 
-    this.shadowRoot.innerHTML = `
+    this._patchDOM(`
       <style>
         :host {
           display: block;
@@ -1555,7 +1805,7 @@ class DeyePowerFlowCard extends HTMLElement {
         </div>
       </ha-card>
       ${consumerDialog}
-    `;
+`);
 
     // =========================================================
     // HOME ASSISTANT INTERACTIONS AND CONSUMER DIALOG
@@ -1689,7 +1939,7 @@ if (!window.customCards.some(
 }
 
 console.info(
-  '%c DEYE POWER FLOW CARD %c v1.4.1 ',
+  '%c DEYE POWER FLOW CARD %c v1.5.0 ',
   'color: white; background: #3298e8; font-weight: bold;',
   'color: white; background: #555;'
 );
