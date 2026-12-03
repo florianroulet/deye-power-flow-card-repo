@@ -1,7 +1,7 @@
 
 /**
  * DEYE Power Flow Card
- * Version 1.5.0
+ * Version 1.6.0
  */
 
 class DeyePowerFlowCard extends HTMLElement {
@@ -66,6 +66,394 @@ class DeyePowerFlowCard extends HTMLElement {
     this._lastRefresh = 0;
   }
 
+
+  // ==========================================================
+  // ENERGY DASHBOARD INTEGRATION
+  // ==========================================================
+
+  _refreshEnergyPreferences() {
+    if (!this.isConnected || !this._hass?.callWS) {
+      return;
+    }
+
+    if (this._energyPrefsPending) {
+      return;
+    }
+
+    const now = Date.now();
+
+    // Refresh preferences every five minutes.
+    // Retry failed requests after thirty seconds.
+    const interval = this._energyPrefsError ? 30000 : 300000;
+
+    if (
+      this._energyPrefsLastAttempt &&
+      now - this._energyPrefsLastAttempt < interval
+    ) {
+      return;
+    }
+
+    this._energyPrefsLastAttempt = now;
+    this._energyPrefsPending = true;
+
+    Promise.resolve()
+      .then(() => this._hass.callWS({
+        type: 'energy/get_prefs'
+      }))
+      .then(prefs => {
+        if (!Array.isArray(prefs?.device_consumption)) {
+          throw new Error('Invalid energy preferences');
+        }
+
+        this._energyDevices = prefs.device_consumption;
+        this._energyPrefsError = null;
+      })
+      .catch(error => {
+        this._energyPrefsError = error;
+
+        console.warn(
+          '[DEYE Power Flow Card] Energy preferences:',
+          error
+        );
+      })
+      .finally(() => {
+        this._energyPrefsPending = false;
+
+        if (this.isConnected) {
+          this.render();
+        }
+      });
+  }
+
+  _energyConsumerColor(index) {
+    // Native Home Assistant categorical palette.
+    const fallback = [
+      '#4269d0', '#f4bd4a', '#ff725c', '#6cc5b0',
+      '#a463f2', '#ff8ab7', '#9c6b4e', '#97bbf5',
+      '#01ab63', '#094bad', '#c99000', '#d84f3e',
+      '#49a28f', '#048732', '#d96895', '#8043ce',
+      '#7599d1', '#7a4c31', '#6989f4', '#ffd444',
+      '#ff957c', '#8fe9d3', '#62cc71', '#ffadda',
+      '#c884ff', '#badeff', '#bf8b6d', '#927acc',
+      '#97ee3f', '#bf3947'
+    ];
+
+    const nativeIndex = (index % 54) + 1;
+    const fallbackColor = fallback[index % fallback.length];
+
+    return (
+      `var(--graph-color-${index + 1}, ` +
+      `var(--color-${nativeIndex}, ${fallbackColor}))`
+    );
+  }
+
+  _safeConsumerColor(value, fallback) {
+    if (
+      typeof value === 'string' &&
+      !/[;{}<>]/.test(value) &&
+      CSS.supports('color', value)
+    ) {
+      return value;
+    }
+
+    return fallback;
+  }
+
+  _consumerEntries(entries) {
+    if (!Array.isArray(entries)) {
+      return [];
+    }
+
+    return entries
+      .map(item =>
+        typeof item === 'string'
+          ? { entity: item }
+          : item
+      )
+      .filter(item =>
+        item &&
+        typeof item.entity === 'string' &&
+        item.entity.length > 0
+      );
+  }
+
+  _buildConsumers() {
+    const groups = this.config.consumers || {};
+    const entities = this.config.entities || {};
+    const states = this._hass.states;
+    const overrides = groups.overrides || {};
+
+    const autoNon = !Array.isArray(groups.non_essential);
+
+    const essentialEntries = Array.isArray(groups.essential)
+      ? this._consumerEntries(groups.essential)
+      : ['pc', 'clim']
+          .filter(key => entities[key])
+          .map(key => ({ entity: entities[key] }));
+
+    const essentialIds = new Set(
+      essentialEntries.map(item => item.entity)
+    );
+
+    const excludedIds = new Set(
+      this._consumerEntries(groups.exclude)
+        .map(item => item.entity)
+    );
+
+    const nativeDevices = this._energyDevices || [];
+
+    // Preserve native indexes before filtering or sorting.
+    const nativeEntries = nativeDevices.map((device, index) => ({
+      entity: device.stat_rate,
+      name: device.name,
+      energyStat: device.stat_consumption,
+      parentStat: device.included_in_stat,
+      colorIndex: index
+    }));
+
+    const nativeByEntity = new Map(
+      nativeEntries
+        .filter(item => item.entity)
+        .map(item => [item.entity, item])
+    );
+
+    const nativeByStat = new Map(
+      nativeEntries
+        .filter(item => item.energyStat)
+        .map(item => [item.energyStat, item])
+    );
+
+    const missingPowerCount = nativeEntries.filter(
+      item =>
+        !item.entity &&
+        !excludedIds.has(item.energyStat)
+    ).length;
+
+    const nonEntries = autoNon
+      ? nativeEntries.filter(item =>
+          item.entity &&
+          !essentialIds.has(item.entity) &&
+          !excludedIds.has(item.entity)
+        )
+      : this._consumerEntries(groups.non_essential);
+
+    const seen = new Set();
+    const consumers = [];
+
+    const readPower = entityId => {
+      const entity = states[entityId];
+      const raw = entity?.state;
+      const unit = entity?.attributes?.unit_of_measurement;
+
+      if (
+        raw == null ||
+        String(raw).trim() === '' ||
+        !Number.isFinite(Number(raw))
+      ) {
+        return null;
+      }
+
+      let power = Number(raw);
+
+      switch (unit) {
+        case 'W':
+          break;
+        case 'kW':
+          power *= 1000;
+          break;
+        case 'mW':
+          power /= 1000;
+          break;
+        case 'MW':
+          power *= 1000000;
+          break;
+        default:
+          return null;
+      }
+
+      return power >= 0 ? power : null;
+    };
+
+    const stableColorIndex = entityId => {
+      let hash = 0;
+
+      for (const char of entityId) {
+        hash = ((hash * 31) + char.charCodeAt(0)) >>> 0;
+      }
+
+      return hash % 54;
+    };
+
+    const addConsumer = (entry, group) => {
+      if (
+        !entry.entity ||
+        seen.has(entry.entity) ||
+        excludedIds.has(entry.entity)
+      ) {
+        return;
+      }
+
+      seen.add(entry.entity);
+
+      const native = nativeByEntity.get(entry.entity) || {};
+      const override = overrides[entry.entity] || {};
+      const entity = states[entry.entity];
+
+      const colorIndex =
+        native.colorIndex ?? stableColorIndex(entry.entity);
+
+      const color = this._safeConsumerColor(
+        override.color ?? entry.color,
+        this._energyConsumerColor(colorIndex)
+      );
+
+      const rawPower = readPower(entry.entity);
+
+      consumers.push({
+        entity: entry.entity,
+        group,
+
+        name:
+          override.name ||
+          entry.name ||
+          native.name ||
+          entity?.attributes?.friendly_name ||
+          entry.entity,
+
+        icon:
+          override.icon ||
+          entry.icon ||
+          entity?.attributes?.icon ||
+          'mdi:flash',
+
+        energyStat: native.energyStat,
+        parentStat: native.parentStat,
+        colorIndex,
+        color,
+        rawPower,
+        power: rawPower,
+        children: []
+      });
+    };
+
+    // Essential has priority over non-essential.
+    essentialEntries.forEach(item =>
+      addConsumer(item, 'essential')
+    );
+
+    nonEntries.forEach(item =>
+      addConsumer(item, 'non_essential')
+    );
+
+    const byEntity = new Map(
+      consumers.map(item => [item.entity, item])
+    );
+
+    const hierarchyWarnings = new Set();
+
+    // Find the nearest displayed ancestor.
+    // This also handles intermediate excluded counters.
+    for (const child of consumers) {
+      let parentStat = child.parentStat;
+      const visited = new Set([child.energyStat]);
+
+      while (parentStat) {
+        if (visited.has(parentStat)) {
+          hierarchyWarnings.add(
+            'Relation circulaire entre compteurs Énergie.'
+          );
+          break;
+        }
+
+        visited.add(parentStat);
+
+        const nativeParent = nativeByStat.get(parentStat);
+
+        if (!nativeParent) {
+          break;
+        }
+
+        const parent = byEntity.get(nativeParent.entity);
+
+        if (parent) {
+          if (parent.group !== child.group) {
+            hierarchyWarnings.add(
+              'Compteurs imbriqués répartis entre GRID et LOAD.'
+            );
+          }
+
+          if (parent !== child) {
+            parent.children.push(child);
+          }
+
+          break;
+        }
+
+        parentStat = nativeParent.parentStat;
+      }
+    }
+
+    // Subtract direct children's raw power.
+    // Grandchildren are already included in their parent.
+    // This prevents double counting at every hierarchy level.
+    for (const parent of consumers) {
+      if (!parent.children.length) {
+        continue;
+      }
+
+      if (
+        parent.rawPower == null ||
+        parent.children.some(child => child.rawPower == null)
+      ) {
+        parent.power = null;
+        continue;
+      }
+
+      const childrenPower = parent.children.reduce(
+        (sum, child) => sum + child.rawPower,
+        0
+      );
+
+      const residual = parent.rawPower - childrenPower;
+
+      if (residual < -1) {
+        hierarchyWarnings.add(
+          `Mesures incohérentes : ${parent.name}.`
+        );
+      }
+
+      parent.power = residual < -1
+        ? null
+        : Math.max(0, residual);
+    }
+
+    const sortConsumers = items =>
+      items.sort((a, b) =>
+        (b.power ?? -Infinity) -
+        (a.power ?? -Infinity)
+      );
+
+    return {
+      essential: sortConsumers(
+        consumers.filter(item => item.group === 'essential')
+      ),
+
+      nonEssential: sortConsumers(
+        consumers.filter(item => item.group === 'non_essential')
+      ),
+
+      autoNon,
+      missingPowerCount,
+      hierarchyWarnings: [...hierarchyWarnings],
+
+      discoveryPending:
+        autoNon && !this._energyDevices,
+
+      discoveryError:
+        Boolean(this._energyPrefsError)
+    };
+  }
+
   getCardSize() {
     return 7;
   }
@@ -87,6 +475,7 @@ class DeyePowerFlowCard extends HTMLElement {
       'id',
       'data-consumers',
       'data-consumer-entity',
+      'data-consumer-segment',
       'data-entity'
     ]) {
       if (node.hasAttribute(attr)) {
@@ -323,6 +712,8 @@ class DeyePowerFlowCard extends HTMLElement {
   render() {
     if (!this.config || !this._hass) return;
 
+    this._refreshEnergyPreferences();
+
     const e = this.config.entities || {};
     const h = this._hass;
 
@@ -449,84 +840,10 @@ class DeyePowerFlowCard extends HTMLElement {
     // =========================================================
 
 
-    const consumerGroups = this.config.consumers || {};
+    const consumerData = this._buildConsumers();
 
-    const getConsumers = group => {
-      const configured = consumerGroups[group];
-
-      // Backward compatibility with previous configurations.
-      const fallback = group === 'essential'
-        ? ['pc', 'clim']
-        : ['tesla', 'it'];
-
-      const entries = Array.isArray(configured)
-        ? configured
-        : fallback
-            .filter(key => e[key])
-            .map(key => ({ entity: e[key] }));
-
-      const seen = new Set();
-
-      return entries
-        .map(item =>
-          typeof item === 'string'
-            ? { entity: item }
-            : item
-        )
-        .filter(item => {
-          if (!item?.entity || seen.has(item.entity)) {
-            return false;
-          }
-
-          seen.add(item.entity);
-          return true;
-        })
-        .map(item => {
-          const entity = h.states[item.entity];
-          const raw = entity?.state;
-          const unit = entity?.attributes?.unit_of_measurement;
-
-          let power =
-            raw != null &&
-            raw.trim() !== '' &&
-            Number.isFinite(Number(raw))
-              ? Number(raw)
-              : null;
-
-          if (power != null) {
-            if (unit === 'kW') {
-              power *= 1000;
-            } else if (unit !== 'W') {
-              power = null;
-            }
-          }
-
-          // Negative readings are not treated as consumption.
-          if (power != null && power < 0) {
-            power = null;
-          }
-
-          return {
-            entity: item.entity,
-            name:
-              item.name ||
-              entity?.attributes?.friendly_name ||
-              item.entity,
-            icon:
-              item.icon ||
-              entity?.attributes?.icon ||
-              'mdi:flash',
-            power
-          };
-        })
-        .sort((a, b) =>
-          (b.power ?? -Infinity) -
-          (a.power ?? -Infinity)
-        );
-    };
-
-    const essentialConsumers = getConsumers('essential');
-    const nonConsumers = getConsumers('non_essential');
+    const essentialConsumers = consumerData.essential;
+    const nonConsumers = consumerData.nonEssential;
 
     const sumConsumers = consumers => {
       if (consumers.some(item => item.power == null)) {
@@ -549,7 +866,13 @@ class DeyePowerFlowCard extends HTMLElement {
       sumConsumers(essentialConsumers);
 
     const nonMeasured =
-      sumConsumers(nonConsumers);
+      consumerData.discoveryPending ||
+      (
+        consumerData.autoNon &&
+        consumerData.missingPowerCount > 0
+      )
+        ? null
+        : sumConsumers(nonConsumers);
 
     const essentialOther =
       essential == null || essentialMeasured == null
@@ -1339,6 +1662,65 @@ class DeyePowerFlowCard extends HTMLElement {
         item.power > 1
     );
 
+
+    const dialogWarnings = [
+      ...consumerData.hierarchyWarnings
+    ];
+
+    if (
+      activeGroup === 'non_essential' &&
+      consumerData.discoveryPending
+    ) {
+      dialogWarnings.push(
+        consumerData.discoveryError
+          ? 'Impossible de récupérer les consommateurs Énergie.'
+          : 'Chargement des consommateurs Énergie…'
+      );
+    } else if (consumerData.discoveryError) {
+      dialogWarnings.push(
+        'Préférences Énergie non actualisées.'
+      );
+    }
+
+    if (
+      activeGroup === 'non_essential' &&
+      consumerData.autoNon &&
+      consumerData.missingPowerCount
+    ) {
+      dialogWarnings.push(
+        `${consumerData.missingPowerCount} consommateur(s) ` +
+        'sans capteur de puissance instantanée.'
+      );
+    }
+
+    // Keep segment order stable regardless of live power sorting.
+    const coverageConsumers = [...dialogConsumers]
+      .filter(item => item.power != null && item.power > 0)
+      .sort((a, b) =>
+        a.colorIndex - b.colorIndex ||
+        a.entity.localeCompare(b.entity)
+      );
+
+    // Avoid overflowing the bar when measurements exceed total.
+    const coverageDenominator =
+      dialogTotal != null && dialogTotal > 0
+        ? Math.max(dialogTotal, knownSubtotal)
+        : null;
+
+    const coverageSegments = coverageDenominator
+      ? coverageConsumers.map(item => `
+          <div
+            class="consumer-segment"
+            data-consumer-segment="${esc(item.entity)}"
+            title="${esc(item.name)} : ${esc(w(item.power))}"
+            style="
+              width:${item.power / coverageDenominator * 100}%;
+              background:${esc(item.color)};
+            "
+          ></div>
+        `).join('')
+      : '';
+
     const consumerDialog = activeGroup ? `
       <div class="consumer-overlay">
         <section
@@ -1383,10 +1765,7 @@ class DeyePowerFlowCard extends HTMLElement {
 
           <div class="consumer-coverage">
             <div class="consumer-track">
-              <div
-                class="consumer-fill"
-                style="width:${barWidth(dialogMeasured)}%"
-              ></div>
+              ${coverageSegments}
             </div>
 
             <span>
@@ -1395,6 +1774,12 @@ class DeyePowerFlowCard extends HTMLElement {
                 : fmt(coverage, 1) + ' % identifiés'}
             </span>
           </div>
+
+          ${dialogWarnings.map(message => `
+            <div class="consumer-warning">
+              ${esc(message)}
+            </div>
+          `).join('')}
 
           ${unavailableCount ? `
             <div class="consumer-warning">
@@ -1425,6 +1810,16 @@ class DeyePowerFlowCard extends HTMLElement {
                 type="button"
                 class="consumer-row"
                 data-consumer-entity="${esc(item.entity)}"
+                style="--consumer-color:${esc(item.color)}"
+                title="${esc(
+                  item.children.length
+                    ? item.name +
+                      ' — compteur brut : ' +
+                      w(item.rawPower) +
+                      ' — hors sous-compteurs : ' +
+                      w(item.power)
+                    : item.name
+                )}" 
               >
                 <ha-icon icon="${esc(item.icon)}"></ha-icon>
 
@@ -1671,8 +2066,21 @@ class DeyePowerFlowCard extends HTMLElement {
         }
 
         .consumer-coverage .consumer-track {
-          height: 10px;
+          display: flex;
+          height: 12px;
           margin-bottom: 6px;
+          background: #6f6f6f;
+          overflow: hidden;
+        }
+
+        .consumer-segment {
+          height: 100%;
+          flex: 0 0 auto;
+          min-width: 0;
+        }
+
+        .consumer-footer ha-icon {
+          color: #6f6f6f;
         }
 
         .consumer-filter {
@@ -1939,7 +2347,7 @@ if (!window.customCards.some(
 }
 
 console.info(
-  '%c DEYE POWER FLOW CARD %c v1.5.0 ',
+  '%c DEYE POWER FLOW CARD %c v1.6.0 ',
   'color: white; background: #3298e8; font-weight: bold;',
   'color: white; background: #555;'
 );
