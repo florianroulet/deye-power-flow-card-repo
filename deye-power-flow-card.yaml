@@ -1,0 +1,35 @@
+type: custom:deye-power-flow-card
+title: Installation solaire DEYE
+battery_capacity_kwh: 17.1008
+# Omettre show_dc pour afficher automatiquement les MPPT en production.
+entities:
+  grid: sensor.bureau_shellyproem50_08f9e0e756d4_deye_reseau_puissance
+  grid_port: sensor.bureau_de_jardin_deye_single_phase_hybrid_grid_power
+  ct: sensor.deye_single_phase_hybrid_external_ct_power
+  grid_import: sensor.bureau_de_jardin_deye_single_phase_hybrid_today_grid_import
+  grid_export: sensor.bureau_de_jardin_deye_single_phase_hybrid_today_grid_export
+  load: sensor.bureau_de_jardin_deye_single_phase_hybrid_load_power
+  load_day: sensor.bureau_de_jardin_deye_single_phase_hybrid_today_load_consumption
+  inverter: sensor.bureau_de_jardin_deye_single_phase_hybrid_inverter_power
+  status: sensor.bureau_de_jardin_deye_single_phase_hybrid_device_state
+  alarm: sensor.bureau_de_jardin_deye_single_phase_hybrid_alarm
+  fault: sensor.bureau_de_jardin_deye_single_phase_hybrid_fault
+  ac_temp: sensor.bureau_de_jardin_deye_single_phase_hybrid_ac_temperature
+  dc_temp: sensor.bureau_de_jardin_deye_single_phase_hybrid_dc_temperature
+  solar_ac: sensor.shellyproem50_6825ddd59e54_energy_meter_1_puissance
+  solar_ac_day: sensor.jardin_production_solaire_ac_jour
+  solar_dc_day: sensor.bureau_de_jardin_deye_single_phase_hybrid_today_pv_production
+  pv1: sensor.bureau_de_jardin_deye_single_phase_hybrid_pv1_power
+  pv2: sensor.bureau_de_jardin_deye_single_phase_hybrid_pv2_power
+  pv3: sensor.bureau_de_jardin_deye_single_phase_hybrid_pv3_power
+  soc: sensor.jk_bms_1_soc
+  battery_voltage: sensor.jk_bms_1_total_voltage
+  battery_power: sensor.bureau_de_jardin_deye_single_phase_hybrid_battery_power
+  battery_temp: sensor.bureau_de_jardin_deye_single_phase_hybrid_battery_temperature
+  shutdown_soc: number.bureau_de_jardin_deye_single_phase_hybrid_battery_shutdown_soc
+  battery_charge: sensor.bureau_de_jardin_deye_single_phase_hybrid_today_battery_charge
+  battery_discharge: sensor.bureau_de_jardin_deye_single_phase_hybrid_today_battery_discharge
+  pc: sensor.pc_bureau_switch_0_power
+  clim: sensor.bureau_jardin_climate_control_puissance
+  tesla: sensor.shellyem_3494547bb519_channel_1_power
+  it: sensor.shellyem_3494547bb519_channel_2_power
