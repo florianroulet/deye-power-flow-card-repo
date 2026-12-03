@@ -1,7 +1,7 @@
 
 /**
  * DEYE Power Flow Card
- * Version 1.6.3
+ * Version 1.6.4
  */
 
 class DeyePowerFlowCard extends HTMLElement {
@@ -1039,6 +1039,15 @@ class DeyePowerFlowCard extends HTMLElement {
       solar: '#e5a900',
       grid: '#3298e8',
       battery: '#56b96b',
+
+      // Follow Home Assistant battery state colors.
+      batterySoc: !validSoc
+        ? 'var(--disabled-text-color, #9e9e9e)'
+        : soc >= 70
+          ? 'var(--state-sensor-battery-high-color, #4caf50)'
+          : soc >= 30
+            ? 'var(--state-sensor-battery-medium-color, #ff9800)'
+            : 'var(--state-sensor-battery-low-color, #f44336)',
       load: '#16b9c9',
       warning: '#f0a52b',
       neutral: 'var(--primary-text-color)'
@@ -1197,10 +1206,7 @@ class DeyePowerFlowCard extends HTMLElement {
     // BATTERY GRAPHIC
     // =========================================================
 
-    const batteryFill =
-      soc == null
-        ? 0
-        : Math.min(100, Math.max(0, soc));
+    const batteryFill = validSoc ? soc : 0;
 
     const batteryGraphic = `
       <rect
@@ -1208,20 +1214,20 @@ class DeyePowerFlowCard extends HTMLElement {
         width="70" height="30"
         rx="4"
         fill="none"
-        stroke="${C.battery}"
+        stroke="${C.batterySoc}"
         stroke-width="2"
       />
       <rect
         x="435" y="406"
         width="5" height="12"
-        fill="${C.battery}"
+        fill="${C.batterySoc}"
       />
       <rect
         x="369" y="401"
         width="${62 * batteryFill / 100}"
         height="22"
         rx="2"
-        fill="${C.battery}"
+        fill="${C.batterySoc}"
       />
     `;
 
@@ -1442,14 +1448,14 @@ class DeyePowerFlowCard extends HTMLElement {
         )}
 
         ${panel(
-          270, 380, 260, 250, C.battery, 'soc',
+          270, 380, 260, 250, C.batterySoc, 'soc',
 
           batteryGraphic +
 
           txt(
             400, 454,
             fmt(soc) + ' % | ' + fmt(min) + ' %',
-            'power', C.battery
+            'power', C.batterySoc
           ) +
 
           txt(
@@ -2354,7 +2360,7 @@ if (!window.customCards.some(
 }
 
 console.info(
-  '%c DEYE POWER FLOW CARD %c v1.6.3 ',
+  '%c DEYE POWER FLOW CARD %c v1.6.4 ',
   'color: white; background: #3298e8; font-weight: bold;',
   'color: white; background: #555;'
 );

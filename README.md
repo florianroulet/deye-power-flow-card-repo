@@ -83,7 +83,7 @@ Alternatively:
 3. Open Home Assistant dashboard resources.
 4. Add a JavaScript module resource:
 
-   `/local/deye-power-flow-card.js?v=1.6.3`
+   `/local/deye-power-flow-card.js?v=1.6.4`
 
 5. Add a manual card to your dashboard.
 6. Use the provided `deye-power-flow-card.yaml` as a
@@ -661,12 +661,21 @@ Reload the Home Assistant frontend.
 For manual installations, update the resource version:
 
 ```text
-/local/deye-power-flow-card.js?v=1.6.3
+/local/deye-power-flow-card.js?v=1.6.4
 ```
 
 A hard browser refresh may also be necessary.
 
 ## Changelog
+
+### v1.6.4
+
+- Dynamic battery color based on state of charge.
+- Support for native Home Assistant battery color variables.
+- Theme-aware battery icon, fill, SOC text and panel border.
+- Neutral gray color when battery SOC is unavailable.
+- Preserved battery power flow and inverter status colors.
+
 
 ### v1.6.3
 
