@@ -1,7 +1,7 @@
 
 /**
  * DEYE Power Flow Card
- * Version 1.3.1
+ * Version 1.4.0
  */
 
 class DeyePowerFlowCard extends HTMLElement {
@@ -147,23 +147,111 @@ class DeyePowerFlowCard extends HTMLElement {
       (rawEssential != null && rawEssential < -tolerance);
 
     // =========================================================
-    // SUB-METERS
+    // SUB-METERS AND CONSUMERS
     // =========================================================
 
+
+    const consumerGroups = this.config.consumers || {};
+
+    const getConsumers = group => {
+      const configured = consumerGroups[group];
+
+      // Backward compatibility with previous configurations.
+      const fallback = group === 'essential'
+        ? ['pc', 'clim']
+        : ['tesla', 'it'];
+
+      const entries = Array.isArray(configured)
+        ? configured
+        : fallback
+            .filter(key => e[key])
+            .map(key => ({ entity: e[key] }));
+
+      const seen = new Set();
+
+      return entries
+        .map(item =>
+          typeof item === 'string'
+            ? { entity: item }
+            : item
+        )
+        .filter(item => {
+          if (!item?.entity || seen.has(item.entity)) {
+            return false;
+          }
+
+          seen.add(item.entity);
+          return true;
+        })
+        .map(item => {
+          const entity = h.states[item.entity];
+          const raw = entity?.state;
+          const unit = entity?.attributes?.unit_of_measurement;
+
+          let power =
+            raw != null &&
+            raw.trim() !== '' &&
+            Number.isFinite(Number(raw))
+              ? Number(raw)
+              : null;
+
+          if (power != null) {
+            if (unit === 'kW') {
+              power *= 1000;
+            } else if (unit !== 'W') {
+              power = null;
+            }
+          }
+
+          // Negative readings are not treated as consumption.
+          if (power != null && power < 0) {
+            power = null;
+          }
+
+          return {
+            entity: item.entity,
+            name:
+              item.name ||
+              entity?.attributes?.friendly_name ||
+              item.entity,
+            icon:
+              item.icon ||
+              entity?.attributes?.icon ||
+              'mdi:flash',
+            power
+          };
+        })
+        .sort((a, b) =>
+          (b.power ?? -Infinity) -
+          (a.power ?? -Infinity)
+        );
+    };
+
+    const essentialConsumers = getConsumers('essential');
+    const nonConsumers = getConsumers('non_essential');
+
+    const sumConsumers = consumers => {
+      if (consumers.some(item => item.power == null)) {
+        return null;
+      }
+
+      return consumers.reduce(
+        (sum, item) => sum + item.power,
+        0
+      );
+    };
+
     const pc = n('pc');
+
     const clim = n('clim');
     const tesla = n('tesla');
     const it = n('it');
 
     const essentialMeasured =
-      pc == null || clim == null
-        ? null
-        : pc + clim;
+      sumConsumers(essentialConsumers);
 
     const nonMeasured =
-      tesla == null || it == null
-        ? null
-        : tesla + it;
+      sumConsumers(nonConsumers);
 
     const essentialOther =
       essential == null || essentialMeasured == null
@@ -348,12 +436,14 @@ class DeyePowerFlowCard extends HTMLElement {
     `;
 
     const panel = (
-      x, y, width, height, color, key, body
+      x, y, width, height, color, key, body, group = null
     ) => `
       <g ${
-        key && e[key]
-          ? `data-entity="${esc(e[key])}" tabindex="0" role="button"`
-          : ''
+        group
+          ? `data-consumers="${esc(group)}" tabindex="0" role="button" aria-label="Afficher les consommateurs"`
+          : key && e[key]
+            ? `data-entity="${esc(e[key])}" tabindex="0" role="button"`
+            : ''
       }>
         <rect
           class="panel"
@@ -658,9 +748,10 @@ class DeyePowerFlowCard extends HTMLElement {
           ) +
           txt(
             680, 495,
-            'Port LOAD · calculé',
+            'Voir les consommateurs ›',
             'small'
-          )
+          ),
+          'essential'
         )}
 
         ${small(
@@ -674,7 +765,7 @@ class DeyePowerFlowCard extends HTMLElement {
         ${panel(
           570, 578, 220, 52, C.load, null,
 
-          txt(680, 596, 'Autres consommateurs', 'tiny') +
+          txt(680, 596, 'Non identifiés', 'tiny') +
           txt(
             680, 618,
             w(essentialOther),
@@ -699,9 +790,10 @@ class DeyePowerFlowCard extends HTMLElement {
           ) +
           txt(
             120, 495,
-            'Shelly − port GRID',
+            'Voir les consommateurs ›',
             'small'
-          )
+          ),
+          'non_essential'
         )}
 
         ${small(
@@ -715,7 +807,7 @@ class DeyePowerFlowCard extends HTMLElement {
         ${panel(
           10, 578, 220, 52, C.grid, null,
 
-          txt(120, 596, 'Autres consommateurs', 'tiny') +
+          txt(120, 596, 'Non identifiés', 'tiny') +
           txt(
             120, 618,
             w(nonOther),
@@ -871,6 +963,213 @@ class DeyePowerFlowCard extends HTMLElement {
     // RENDER
     // =========================================================
 
+
+    // Preserve dialog scroll position during HA state updates.
+    const previousList = this.shadowRoot.querySelector(
+      '.consumer-list'
+    );
+
+    const previousScroll = previousList?.scrollTop ?? 0;
+
+    const activeGroup = this._consumerGroup;
+
+    const dialogConsumers =
+      activeGroup === 'essential'
+        ? essentialConsumers
+        : nonConsumers;
+
+    const dialogTotal =
+      activeGroup === 'essential'
+        ? essential
+        : non;
+
+    const dialogMeasured =
+      activeGroup === 'essential'
+        ? essentialMeasured
+        : nonMeasured;
+
+    const dialogOther =
+      activeGroup === 'essential'
+        ? essentialOther
+        : nonOther;
+
+    const dialogColor =
+      activeGroup === 'essential'
+        ? C.load
+        : C.grid;
+
+    const dialogTitle =
+      activeGroup === 'essential'
+        ? 'Maison secourue'
+        : 'Maison non secourue';
+
+    const knownSubtotal = dialogConsumers.reduce(
+      (sum, item) => sum + (item.power ?? 0),
+      0
+    );
+
+    const unavailableCount = dialogConsumers.filter(
+      item => item.power == null
+    ).length;
+
+    const coverage =
+      dialogTotal != null &&
+      dialogTotal > 0 &&
+      dialogMeasured != null
+        ? dialogMeasured / dialogTotal * 100
+        : null;
+
+    const barWidth = power => {
+      if (
+        power == null ||
+        dialogTotal == null ||
+        dialogTotal <= 0
+      ) {
+        return 0;
+      }
+
+      return Math.min(
+        100,
+        Math.max(0, power / dialogTotal * 100)
+      );
+    };
+
+    const visibleConsumers = dialogConsumers.filter(
+      item =>
+        !this._hideInactiveConsumers ||
+        item.power == null ||
+        item.power > 1
+    );
+
+    const consumerDialog = activeGroup ? `
+      <div class="consumer-overlay">
+        <section
+          class="consumer-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label="${esc(dialogTitle)}"
+          style="--consumer-color:${dialogColor}"
+        >
+          <header class="consumer-header">
+            <div>
+              <h3>${esc(dialogTitle)}</h3>
+              <span>
+                ${dialogConsumers.length} consommateurs
+              </span>
+            </div>
+
+            <button
+              type="button"
+              class="consumer-close"
+              aria-label="Fermer"
+            >
+              <ha-icon icon="mdi:close"></ha-icon>
+            </button>
+          </header>
+
+          <div class="consumer-summary">
+            <div>
+              <span>Consommation totale</span>
+              <strong>${w(dialogTotal)}</strong>
+            </div>
+
+            <div>
+              <span>
+                ${unavailableCount
+                  ? 'Sous-total disponible'
+                  : 'Consommation identifiée'}
+              </span>
+              <strong>${w(knownSubtotal)}</strong>
+            </div>
+          </div>
+
+          <div class="consumer-coverage">
+            <div class="consumer-track">
+              <div
+                class="consumer-fill"
+                style="width:${barWidth(dialogMeasured)}%"
+              ></div>
+            </div>
+
+            <span>
+              ${coverage == null
+                ? 'Couverture indéterminée'
+                : fmt(coverage, 1) + ' % identifiés'}
+            </span>
+          </div>
+
+          ${unavailableCount ? `
+            <div class="consumer-warning">
+              ${unavailableCount} capteur(s) indisponible(s).
+              Le total identifié est incomplet.
+            </div>
+          ` : ''}
+
+          ${coverage != null && coverage > 100 ? `
+            <div class="consumer-warning">
+              Les mesures dépassent le total calculé.
+              Vérifier les doublons et la synchronisation.
+            </div>
+          ` : ''}
+
+          <label class="consumer-filter">
+            <input
+              type="checkbox"
+              class="consumer-hide-inactive"
+              ${this._hideInactiveConsumers ? 'checked' : ''}
+            />
+            Masquer les consommateurs ≤ 1 W
+          </label>
+
+          <div class="consumer-list">
+            ${visibleConsumers.map(item => `
+              <button
+                type="button"
+                class="consumer-row"
+                data-consumer-entity="${esc(item.entity)}"
+              >
+                <ha-icon icon="${esc(item.icon)}"></ha-icon>
+
+                <div class="consumer-details">
+                  <div class="consumer-name">
+                    <span>${esc(item.name)}</span>
+                    <strong>${w(item.power)}</strong>
+                  </div>
+
+                  <div class="consumer-track">
+                    <div
+                      class="consumer-fill"
+                      style="width:${barWidth(item.power)}%"
+                    ></div>
+                  </div>
+                </div>
+
+                <span class="consumer-percent">
+                  ${item.power != null &&
+                    dialogTotal != null &&
+                    dialogTotal > 0
+                    ? fmt(item.power / dialogTotal * 100, 1) + ' %'
+                    : '—'}
+                </span>
+              </button>
+            `).join('')}
+
+            ${visibleConsumers.length === 0 ? `
+              <div class="consumer-empty">
+                Aucun consommateur actif.
+              </div>
+            ` : ''}
+          </div>
+
+          <footer class="consumer-footer">
+            <ha-icon icon="mdi:help-circle-outline"></ha-icon>
+            <span>Consommation non identifiée</span>
+            <strong>${w(dialogOther)}</strong>
+          </footer>
+        </section>
+      </div>
+    ` : '';
+
     this.shadowRoot.innerHTML = `
       <style>
         :host {
@@ -958,6 +1257,227 @@ class DeyePowerFlowCard extends HTMLElement {
           color: #e5a52b;
         }
 
+
+        [data-consumers] {
+          cursor: pointer;
+        }
+
+        [data-consumers]:hover .panel,
+        [data-consumers]:focus .panel {
+          stroke-width: 2.5;
+        }
+
+        .consumer-overlay {
+          position: fixed;
+          inset: 0;
+          z-index: 10000;
+          background: rgba(0, 0, 0, .65);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 16px;
+          box-sizing: border-box;
+        }
+
+        .consumer-dialog {
+          width: 580px;
+          max-width: 100%;
+          max-height: 85vh;
+          max-height: 85dvh;
+          display: flex;
+          flex-direction: column;
+          min-height: 0;
+          background: var(
+            --card-background-color,
+            #202124
+          );
+          color: var(--primary-text-color);
+          border: 1px solid var(--consumer-color);
+          border-radius: 16px;
+          overflow: hidden;
+          box-shadow: 0 16px 48px rgba(0,0,0,.4);
+        }
+
+        .consumer-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 18px 20px;
+        }
+
+        .consumer-header h3 {
+          color: var(--consumer-color);
+          font-size: 21px;
+          margin: 0 0 4px;
+        }
+
+        .consumer-header span {
+          font-size: 12px;
+          color: var(--secondary-text-color);
+        }
+
+        .consumer-close {
+          border: 0;
+          background: transparent;
+          color: inherit;
+          cursor: pointer;
+          padding: 8px;
+        }
+
+        .consumer-summary {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 12px;
+          padding: 0 20px 14px;
+        }
+
+        .consumer-summary > div {
+          background: var(
+            --secondary-background-color,
+            rgba(128,128,128,.1)
+          );
+          border-radius: 10px;
+          padding: 12px;
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+
+        .consumer-summary span {
+          font-size: 12px;
+          color: var(--secondary-text-color);
+        }
+
+        .consumer-summary strong {
+          font-size: 24px;
+          color: var(--consumer-color);
+        }
+
+        .consumer-coverage {
+          padding: 0 20px 12px;
+          text-align: center;
+          font-size: 12px;
+        }
+
+        .consumer-track {
+          height: 6px;
+          background: rgba(128,128,128,.2);
+          border-radius: 5px;
+          overflow: hidden;
+        }
+
+        .consumer-fill {
+          height: 100%;
+          background: var(--consumer-color);
+          border-radius: 5px;
+        }
+
+        .consumer-coverage .consumer-track {
+          height: 10px;
+          margin-bottom: 6px;
+        }
+
+        .consumer-filter {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 8px 20px 12px;
+          font-size: 13px;
+          cursor: pointer;
+        }
+
+        .consumer-filter input {
+          accent-color: var(--consumer-color);
+        }
+
+        .consumer-list {
+          flex: 1 1 auto;
+          min-height: 0;
+          overflow-y: auto;
+          overscroll-behavior: contain;
+          padding: 0 16px;
+        }
+
+        .consumer-row {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          padding: 12px 4px;
+          border: 0;
+          border-bottom: 1px solid rgba(128,128,128,.15);
+          background: transparent;
+          color: inherit;
+          text-align: left;
+          font: inherit;
+          cursor: pointer;
+        }
+
+        .consumer-row:hover {
+          background: rgba(128,128,128,.08);
+        }
+
+        .consumer-row ha-icon {
+          flex-shrink: 0;
+          color: var(--consumer-color);
+          --mdc-icon-size: 24px;
+        }
+
+        .consumer-details {
+          flex: 1;
+          min-width: 0;
+        }
+
+        .consumer-name {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+          margin-bottom: 7px;
+          font-size: 13px;
+        }
+
+        .consumer-name strong {
+          white-space: nowrap;
+          font-size: 15px;
+        }
+
+        .consumer-percent {
+          width: 58px;
+          text-align: right;
+          flex-shrink: 0;
+          font-size: 12px;
+          color: var(--secondary-text-color);
+        }
+
+        .consumer-footer {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 16px 20px;
+          border-top: 1px solid rgba(128,128,128,.25);
+          font-size: 13px;
+        }
+
+        .consumer-footer strong {
+          margin-left: auto;
+          white-space: nowrap;
+          color: var(--consumer-color);
+          font-size: 18px;
+        }
+
+        .consumer-warning {
+          padding: 5px 20px;
+          color: #e5a52b;
+          font-size: 12px;
+        }
+
+        .consumer-empty {
+          padding: 24px;
+          text-align: center;
+          color: var(--secondary-text-color);
+        }
+
         @media (prefers-reduced-motion: reduce) {
           .flow {
             animation: none;
@@ -986,11 +1506,93 @@ class DeyePowerFlowCard extends HTMLElement {
           hors pertes.
         </div>
       </ha-card>
+      ${consumerDialog}
     `;
 
     // =========================================================
-    // HOME ASSISTANT INTERACTIONS
+    // HOME ASSISTANT INTERACTIONS AND CONSUMER DIALOG
     // =========================================================
+
+
+    const closeConsumers = () => {
+      this._consumerGroup = null;
+      this.render();
+    };
+
+    this.shadowRoot
+      .querySelectorAll('[data-consumers]')
+      .forEach(el => {
+        const open = () => {
+          this._consumerGroup = el.dataset.consumers;
+          this.render();
+        };
+
+        el.onclick = open;
+
+        el.onkeydown = ev => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            open();
+          }
+        };
+      });
+
+    const overlay = this.shadowRoot.querySelector(
+      '.consumer-overlay'
+    );
+
+    if (overlay) {
+      overlay.onclick = ev => {
+        if (ev.target === overlay) {
+          closeConsumers();
+        }
+      };
+
+      overlay.onkeydown = ev => {
+        if (ev.key === 'Escape') {
+          closeConsumers();
+        }
+      };
+
+      const closeButton = overlay.querySelector(
+        '.consumer-close'
+      );
+
+      closeButton.onclick = closeConsumers;
+
+      const filter = overlay.querySelector(
+        '.consumer-hide-inactive'
+      );
+
+      filter.onchange = ev => {
+        this._hideInactiveConsumers = ev.target.checked;
+        this.render();
+      };
+
+      const list = overlay.querySelector(
+        '.consumer-list'
+      );
+
+      list.scrollTop = previousScroll;
+
+      overlay.querySelectorAll(
+        '[data-consumer-entity]'
+      ).forEach(el => {
+        el.onclick = () => {
+          const entityId = el.dataset.consumerEntity;
+
+          closeConsumers();
+
+          this.dispatchEvent(
+            new CustomEvent('hass-more-info', {
+              detail: { entityId },
+              bubbles: true,
+              composed: true
+            })
+          );
+        };
+      });
+    }
 
     this.shadowRoot
       .querySelectorAll('[data-entity]')
@@ -1039,7 +1641,7 @@ if (!window.customCards.some(
 }
 
 console.info(
-  '%c DEYE POWER FLOW CARD %c v1.3.1 ',
+  '%c DEYE POWER FLOW CARD %c v1.4.0 ',
   'color: white; background: #3298e8; font-weight: bold;',
   'color: white; background: #555;'
 );
