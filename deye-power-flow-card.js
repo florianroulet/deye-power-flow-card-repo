@@ -1,12 +1,16 @@
 
 /**
  * DEYE Power Flow Card
- * Version 1.6.6
+ * Version 1.7.0
  */
 
 class DeyePowerFlowCard extends HTMLElement {
   setConfig(config) {
     this.config = config;
+    this._batteryHistory = null;
+    this._batteryHistoryGeneration = (this._batteryHistoryGeneration ?? 0) + 1;
+    this._batteryHistoryPending = false;
+    this._batteryHistoryLastAttempt = 0;
     this._measurementCache = new Map();
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' });
@@ -65,8 +69,81 @@ class DeyePowerFlowCard extends HTMLElement {
     clearTimeout(this._refreshTimer);
     this._refreshTimer = null;
     this._lastRefresh = 0;
+    clearTimeout(this._batteryHistoryTimer);
+    this._batteryHistoryGeneration = (this._batteryHistoryGeneration ?? 0) + 1;
+    this._batteryHistoryPending = false;
+    this._batteryHistoryLastAttempt = 0;
   }
 
+
+  _batteryAutonomyOptions() {
+    const cfg = this.config?.battery_autonomy || {};
+    const periods = Array.isArray(cfg.periods) ? cfg.periods : [10, 30, 60];
+    const refresh = Number(cfg.refresh_interval ?? 60);
+    return {
+      periods: [...new Set(periods.map(Number).filter(p => [10, 30, 60].includes(p)))].sort((a,b) => a-b),
+      refresh: Number.isFinite(refresh) ? Math.max(15, refresh) * 1000 : 60000,
+      showInstant: cfg.show_instant !== false,
+      showPower: cfg.show_average_power === true
+    };
+  }
+
+  _refreshBatteryHistory() {
+    const entity = this.config?.entities?.battery_power;
+    const options = this._batteryAutonomyOptions();
+    if (!this.isConnected || !entity || !options.periods.length || !this._hass?.callWS || this._batteryHistoryPending) return;
+    const end = Date.now();
+    if (end - (this._batteryHistoryLastAttempt ?? 0) < options.refresh) return;
+    this._batteryHistoryLastAttempt = end;
+    this._batteryHistoryPending = true;
+    const generation = this._batteryHistoryGeneration;
+    const start = end - Math.max(...options.periods) * 60000;
+    Promise.resolve().then(() => this._hass.callWS({
+      type: 'history/history_during_period',
+      start_time: new Date(start).toISOString(),
+      end_time: new Date(end).toISOString(),
+      entity_ids: [entity],
+      include_start_time_state: true,
+      minimal_response: true,
+      no_attributes: true
+    })).then(result => {
+      if (generation !== this._batteryHistoryGeneration) return;
+      const rows = result?.[entity];
+      if (!Array.isArray(rows)) throw new Error('Invalid battery history');
+      this._batteryHistory = { end, averages: Object.fromEntries(options.periods.map(p => [p, this._averageBatteryPower(rows, end - p * 60000, end)])) };
+    }).catch(error => {
+      if (generation !== this._batteryHistoryGeneration) return;
+      this._batteryHistory = null;
+      console.warn('[DEYE Power Flow Card] Battery history:', error);
+    }).finally(() => {
+      if (generation !== this._batteryHistoryGeneration) return;
+      this._batteryHistoryPending = false;
+      if (this.isConnected) this.render();
+    });
+    clearTimeout(this._batteryHistoryTimer);
+    this._batteryHistoryTimer = setTimeout(() => this._refreshBatteryHistory(), options.refresh);
+  }
+
+  _averageBatteryPower(rows, start, end) {
+    const points = rows.map(row => {
+      const raw = row.lu ?? row.last_updated ?? row.last_changed;
+      const time = typeof raw === 'number' ? raw * 1000 : Date.parse(raw);
+      const state = row.s ?? row.state;
+      const power = state != null && String(state).trim() !== '' && Number.isFinite(Number(state)) ? Number(state) : null;
+      return { time, power };
+    }).filter(p => Number.isFinite(p.time)).sort((a,b) => a.time-b.time);
+    let cursor = start, power = null, energy = 0, covered = 0;
+    for (const point of points) {
+      if (point.time <= start) { power = point.power; continue; }
+      if (point.time >= end) break;
+      const dt = point.time - cursor;
+      if (power != null) { energy += power * dt; covered += dt; }
+      cursor = point.time;
+      power = point.power;
+    }
+    if (power != null) { energy += power * (end-cursor); covered += end-cursor; }
+    return covered === end-start && covered > 0 ? energy / covered : null;
+  }
 
   // ==========================================================
   // ENERGY DASHBOARD INTEGRATION
@@ -756,6 +833,7 @@ class DeyePowerFlowCard extends HTMLElement {
     if (!this.config || !this._hass) return;
 
     this._refreshEnergyPreferences();
+    this._refreshBatteryHistory();
 
     const e = this.config.entities || {};
     const h = this._hass;
@@ -919,7 +997,6 @@ class DeyePowerFlowCard extends HTMLElement {
         pending
       };
     };
-
     // Reject significant negative consumption values.
     // Small negative values may result from rounding
     // or asynchronous sensor updates.
@@ -1237,6 +1314,7 @@ class DeyePowerFlowCard extends HTMLElement {
           }).format(eta)
         : null;
 
+    const autonomyOptions = this._batteryAutonomyOptions();
     const batteryDuration = etaText
       ? duration(minutes)
       : 'Autonomie non estimée';
@@ -1740,20 +1818,25 @@ class DeyePowerFlowCard extends HTMLElement {
             'small'
           ) +
 
-          txt(
-            400, 553,
-            batteryDuration,
-            'medium', C.battery
-          ) +
+          (autonomyOptions.showInstant ?
+            txt(400, 542, 'Instant. : ' + batteryDuration, 'small', C.battery) +
+            txt(400, 557, batteryEta, 'tiny', C.battery) : '') +
+
+          autonomyOptions.periods.map((period, index) => {
+            const history = this._batteryHistory;
+            const avg = history && Date.now() - history.end <= autonomyOptions.refresh * 2
+              ? history.averages[period] : null;
+            const estimate = avg != null && avg > 5 && remaining != null
+              ? Math.ceil(remaining * 60000 / avg) : null;
+            const label = estimate != null && Number.isFinite(estimate) ? duration(estimate) : '—';
+            const powerLabel = avg == null ? 'Historique incomplet ou indisponible' : `${fmt(avg)} W nets (positif = décharge)`;
+            return `<g><title>${esc(powerLabel)}</title>${txt(400, 574 + index * 14,
+              `${period} min : ${label}` + (autonomyOptions.showPower && avg != null ? ` · ${fmt(avg)} W` : ''),
+              'tiny', C.battery)}</g>`;
+          }).join('') +
 
           txt(
-            400, 575,
-            batteryEta,
-            'small', C.battery
-          ) +
-
-          txt(
-            400, 613,
+            400, 623,
             '↓ ' + kwh('battery_charge') +
             ' · ↑ ' + kwh('battery_discharge'),
             'tiny'
@@ -1913,8 +1996,7 @@ class DeyePowerFlowCard extends HTMLElement {
 
     const diagnosticWarning = (message, items) => `
       <details class="consumer-warning consumer-diagnostic">
-        <summary title="${esc(
-          items.map(consumerDiagnostic).join('\n')
+        <summary title="${esc(          items.map(consumerDiagnostic).join('\n')
         )}">
           ${esc(message)} &#9432;
         </summary>
@@ -2739,8 +2821,7 @@ if (!window.customCards.some(
 }
 
 console.info(
-  '%c DEYE POWER FLOW CARD %c v1.6.6 ',
+  '%c DEYE POWER FLOW CARD %c v1.7.0 ',
   'color: white; background: #3298e8; font-weight: bold;',
   'color: white; background: #555;'
 );
-
