@@ -555,6 +555,37 @@ visualization and estimation.
 
 It does not change any inverter or BMS settings.
 
+### Battery autonomy estimates
+
+The battery section displays an instantaneous discharge-time estimate alongside
+time-weighted rolling estimates over the previous 10, 30 and 60 minutes.
+
+The averages use the battery power history provided by Home Assistant Recorder
+(positive power means discharge, negative power means charge). They use the
+configured battery capacity, current SOC and minimum SOC target to calculate
+the estimated time remaining. Net charging or incomplete historical data
+produces a dash instead of a discharge estimate.
+
+Optional settings (all defaults shown):
+
+```yaml
+battery_autonomy:
+  show_instant: true
+  periods:
+    - 10
+    - 30
+    - 60
+  refresh_interval: 60
+  show_average_power: false
+```
+
+The history refresh interval is in seconds, with a minimum of 15 seconds.
+Set `show_average_power: true` to show the average battery power beside
+each duration. Historical power is also shown in a tooltip.
+
+Recorder must retain the configured `battery_power` sensor; no extra
+sensors or helpers are required.
+
 ## Refresh behavior
 
 The power data refresh interval is configurable:
@@ -709,6 +740,14 @@ For manual installations, update the resource version:
 A hard browser refresh may also be necessary.
 
 ## Changelog
+
+### v1.7.0
+
+- Instantaneous and rolling 10, 30 and 60-minute battery autonomy estimates.
+- Time-weighted battery power history, including charge and discharge.
+- Configurable averaging periods, refresh interval and power display.
+- Battery history obtained directly from Home Assistant Recorder.
+- Graceful handling of missing history and net charging.
 
 ### v1.6.6
 
